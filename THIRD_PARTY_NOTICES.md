@@ -52,3 +52,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Microsoft Edge WebView2 SDK
+
+The Windows build redistributes Microsoft.Web.WebView2.Core.dll and WebView2Loader.dll from Microsoft.Web.WebView2 1.0.4370.26. The SDK license and notices are included in lib/webview2/LICENSE.txt and lib/webview2/NOTICE.txt.

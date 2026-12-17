@@ -1,9 +1,10 @@
 import { safeWebUrl } from './providers.js'
 import { guestThemeCSS, installGuestTheme } from './theme.js'
 import { installDeepseekNoticeDismissal } from './deepseek-notice.js'
+import { createWebViewClient } from './webview-client.js'
 
 /** Owns leases independently of React mounts, so switching panels preserves pages. */
-export function createGuestManager({ bridge, document, onChange = () => {} }) {
+export function createGuestManager({ bridge, document, windowsDesktop = false, onChange = () => {} }) {
   const entries = new Map()
   const pending = new Map()
   const cancelled = new Set()
@@ -14,7 +15,9 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
   let disposePromise
   let theme = null
   let themeFingerprint = 'null'
-  const available = !!bridge && typeof bridge.acquire === 'function' && typeof bridge.release === 'function'
+  const canAcquire = typeof bridge?.acquire === 'function' && typeof bridge.release === 'function'
+  const available = canAcquire || windowsDesktop
+  const openWebView = createWebViewClient(document, notify)
 
   function notify(id, patch) {
     if (disposed) return
@@ -27,6 +30,7 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
   }
   function cleanup(entry) {
     entry.closed = true
+    if (entry.native) return entry.native.close()
     entry.unsubscribe?.()
     for (const [event, listener] of entry.listeners) entry.element.removeEventListener(event, listener)
     entry.container.remove()
@@ -36,6 +40,10 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
     const rect = viewport?.isConnected !== false ? viewport?.getBoundingClientRect() : null
     for (const [id, entry] of entries) {
       const visible = !disposed && id === visibleId && rect && rect.width > 0 && rect.height > 0
+      if (entry.native) {
+        entry.native.position(visible ? rect : null, viewport)
+        continue
+      }
       Object.assign(entry.container.style, {
         display: visible ? 'block' : 'none',
         ...(visible ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : {}),
@@ -52,6 +60,7 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
     }).catch(() => { /* A navigation may replace the document; the next load retries. */ })
   }
   function syncTheme(id, entry) {
+    if (entry.native) return entry.native.setTheme(theme)
     entry.themeRevision = (entry.themeRevision || 0) + 1
     if (entry.themeTask || !entry.ready || typeof entry.element.executeJavaScript !== 'function'
       || typeof entry.element.insertCSS !== 'function' || typeof entry.element.removeInsertedCSS !== 'function') return
@@ -104,13 +113,21 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
       let lease
       let entry
       try {
-        const reservation = await bridge.acquire(`dsh-web-aichat:${provider.id}`)
-        lease = reservation.lease
-        if (disposed || cancelled.has(token)) { await release(lease); return null }
-        if (!reservation.partition?.startsWith('persist:') || reservation.partition === 'persist:') {
-          await release(lease)
-          if (!cancelled.has(token)) notify(provider.id, { persistent: false, loading: false })
-          return null
+        const reservation = canAcquire ? await bridge.acquire(`dsh-web-aichat:${provider.id}`) : null
+        lease = reservation?.lease
+        if (disposed || cancelled.has(token)) { if (lease) await release(lease); return null }
+        if (!reservation?.partition?.startsWith('persist:') || reservation.partition === 'persist:') {
+          if (lease) await release(lease)
+          lease = null
+          if (disposed || cancelled.has(token)) return null
+          const initialTheme = theme
+          const native = await openWebView(provider, initialTheme)
+          if (disposed || cancelled.has(token)) { await native.close(); return null }
+          entry = { native }
+          entries.set(provider.id, entry)
+          if (initialTheme !== theme) native.setTheme(theme)
+          reposition()
+          return entry
         }
         const element = document.createElement('webview')
         const container = document.createElement('div')
@@ -167,14 +184,13 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
         entries.set(provider.id, entry)
         container.appendChild(element)
         document.body.appendChild(container)
-        notify(provider.id, { persistent: true })
         reposition()
         return entry
       } catch {
         if (entries.get(provider.id) === entry) entries.delete(provider.id)
         if (entry) await cleanup(entry)
         else if (lease) await release(lease)
-        notify(provider.id, { loading: false, ready: false, error: '无法创建官网窗口，请确认 DSH Desktop 支持 Browser guest bridge。' })
+        notify(provider.id, { loading: false, ready: false, error: '无法创建官网窗口，请检查 Windows WebView2 运行时并点“重新打开”。' })
         return null
       } finally {
         if (pending.get(provider.id)?.token === token) pending.delete(provider.id)
@@ -196,6 +212,7 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
   }
   async function navigate(id, action, value) {
     const entry = entries.get(id)
+    if (entry?.native && !disposed) return entry.native.navigate(action, value)
     if (!entry?.ready || disposed) return
     try {
       if (action === 'reload') entry.element.reload()
@@ -222,5 +239,8 @@ export function createGuestManager({ bridge, document, onChange = () => {} }) {
     return disposePromise
   }
   return { available, ensure, show, hide, reposition, close, navigate, dispose, setTheme,
-    status: id => statuses.get(id) || {}, dismissPopup: id => notify(id, { popup: '' }) }
+    status: id => statuses.get(id) || {}, dismissPopup(id) {
+      entries.get(id)?.native?.navigate('dismiss')
+      notify(id, { popup: '' })
+    } }
 }

@@ -6,9 +6,10 @@ import React, { act } from 'react'
 
 async function boot(desktop = true, fetchImplementation, persistent = true, initialConfig) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>',
-    { url: 'https://dsh.test/', runScripts: 'outside-only' })
+    { url: 'https://dsh.test/', runScripts: 'outside-only', pretendToBeVisual: true })
   const { window } = dom
   if (initialConfig) window.localStorage.setItem('dsh-web-aichat:config:v1', JSON.stringify(initialConfig))
+  window.AbortSignal = globalThis.AbortSignal
   if (fetchImplementation) window.fetch = fetchImplementation
   const previous = new Map()
   for (const [key, value] of Object.entries({ window, document: window.document,
@@ -146,62 +147,46 @@ test('built client has a usable fallback when the Desktop bridge is absent', asy
   } finally { await fixture.finish() }
 })
 
-test('memory-only reservations are released without mounting a site, including after switching tabs', async () => {
-  const fixture = await boot(true, async () => ({ ok: true, status: 200,
-    json: async () => ({ ok: true, supported: false, message: '网页存储实现已变更' }) }), false)
-  try {
-    const doc = fixture.window.document
-    assert.equal(doc.querySelector('webview'), null)
-    assert.match(doc.body.textContent, /当前桌面版本无法在这里打开网页/)
-    assert.doesNotMatch(doc.body.textContent, /存储|分区/)
-    await act(async () => doc.getElementById('aic-tab-chatgpt').click())
-    await act(async () => doc.getElementById('aic-tab-deepseek').click())
-    assert.equal(doc.querySelector('webview'), null)
-    assert.deepEqual(fixture.released, ['lease-1', 'lease-2', 'lease-3'])
-  } finally { await fixture.finish() }
-})
-
-test('only a fresh persistent reservation opens the provider after a retry in the same plugin', async () => {
-  const fixture = await boot(true, async () => ({ ok: true, status: 200,
-    json: async () => ({ ok: true, supported: true, onDiskEnabled: true }) }), false)
-  try {
-    const doc = fixture.window.document
-    const retry = async () => {
-      const button = [...doc.querySelectorAll('button')].find(item => item.textContent === '重新打开')
-      await act(async () => button.click())
-    }
-    assert.match(doc.body.textContent, /完整退出 DSH/)
-    await retry()
-    assert.equal(doc.querySelector('webview'), null)
-    assert.doesNotMatch(doc.body.textContent, /登录状态自动保留/)
-    fixture.window.dshDesktop.browser.acquire = async workspace => ({ lease: 'restored', partition: `persist:${workspace}` })
-    await retry()
-    const guest = doc.querySelector('webview')
-    assert.equal(guest.getAttribute('partition'), 'persist:dsh-web-aichat:deepseek')
-    await act(async () => guest.dispatchEvent(new fixture.window.Event('dom-ready')))
-    assert.deepEqual(guest.loads, ['https://chat.deepseek.com/'])
-    await act(async () => guest.dispatchEvent(new fixture.window.Event('did-stop-loading')))
-    assert.equal(doc.querySelector('.aic-status'), null)
-    assert.doesNotMatch(doc.body.textContent, /登录存储|登录状态自动保留|分区|完整退出 DSH/)
-    assert.deepEqual(fixture.released, ['lease-1', 'lease-2'])
-  } finally { await fixture.finish() }
-})
-
-test('a failed background setup offers a plain retry and displays only the next action', async () => {
+test('an unmodified Desktop opens a persistent WebView2 tab immediately and reuses it across switches', async () => {
   const calls = []
-  const fixture = await boot(true, async url => {
-    calls.push(url.split('/').pop())
-    return { ok: true, json: async () => ({ ok: true, supported: true, installDirectory: 'private-path',
-      job: { state: calls.length === 1 ? 'failed' : 'waiting', message: 'technical details' } }) }
+  const fixture = await boot(true, async (url, options) => {
+    assert.equal(url, '/api/web-aichat/view')
+    calls.push(JSON.parse(options.body))
+    return { ok: true, json: async () => ({ ok: true }) }
   }, false)
   try {
     const doc = fixture.window.document
-    const retry = [...doc.querySelectorAll('button')].find(item => item.textContent === '重试')
-    await act(async () => retry.click())
-    assert.deepEqual(calls, ['status', 'prepare'])
-    assert.match(doc.body.textContent, /再打开 DSH/)
-    assert.doesNotMatch(doc.body.textContent, /private-path|technical details|存储|分区/)
+    const click = async text => act(async () => [...doc.querySelectorAll('button')].find(item => item.textContent === text).click())
     assert.equal(doc.querySelector('webview'), null)
+    assert.deepEqual(fixture.released, ['lease-1'])
+    assert.deepEqual(calls.map(c => c.action), ['open', 'show'])
+    assert.equal(calls[0].url, 'https://chat.deepseek.com/')
+    assert.equal(calls[1].width, 900)
+    assert.doesNotMatch(doc.body.textContent, /退出 DSH|存储|重开|临时会话/)
+    await click('ChatGPT')
+    await click('DeepSeek')
+    assert.deepEqual(calls.filter(c => c.action === 'open').map(c => c.id), ['deepseek', 'chatgpt'])
+    await click('刷新')
+    assert.equal(calls.at(-1).action, 'reload')
+    await click('管理网站')
+    assert.equal(calls.at(-1).action, 'hide')
+    await click('返回聊天')
+    assert.equal(calls.at(-1).action, 'show')
+  } finally { await fixture.finish() }
+  assert.equal(calls.filter(c => c.action === 'close').length, 2)
+})
+
+test('an unavailable WebView2 can be reopened in the same session without requesting a Desktop restart', async () => {
+  let available = false
+  const fixture = await boot(true, async () => ({ ok: available, json: async () => ({ ok: true }) }), false)
+  try {
+    const doc = fixture.window.document
+    assert.match(doc.body.textContent, /WebView2/)
+    assert.doesNotMatch(doc.body.textContent, /退出 DSH/)
+    available = true
+    await act(async () => [...doc.querySelectorAll('button')].find(item => item.textContent === '重新打开').click())
+    assert.doesNotMatch(doc.body.textContent, /WebView2|退出 DSH/)
+    assert.equal(doc.querySelector('[aria-label="刷新当前网页"]').disabled, false)
   } finally { await fixture.finish() }
 })
 

@@ -24,56 +24,6 @@ window.__ModuleLoader__.load({
       return !storageNotice
     }
     function select(id) { save({ ...config, selected: id }) }
-    async function persistenceRequest(action) {
-      const response = await fetch(`/api/web-aichat/persistence/${action}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-      })
-      if (!response.ok) throw Error('网页暂时无法打开。')
-      const data = await response.json()
-      if (!data.ok) throw Error('网页暂时无法打开。')
-      return data
-    }
-
-    function PageUnavailable({ browserLink }) {
-      const [info, setInfo] = React.useState(null)
-      const [failed, setFailed] = React.useState(false)
-      const [attempt, setAttempt] = React.useState(0)
-      React.useEffect(() => {
-        let active = true, timer
-        async function check(action) {
-          try {
-            const data = await persistenceRequest(action)
-            if (!active) return
-            setInfo(data)
-            if (data.supported && !data.onDiskEnabled && !data.setupError
-              && (!data.job || ['queued', 'waiting', 'applying'].includes(data.job.state))) {
-              timer = setTimeout(() => void check('status'), 2000)
-            }
-          } catch { if (active) setFailed(true) }
-        }
-        void check(attempt ? 'prepare' : 'status')
-        return () => { active = false; clearTimeout(timer) }
-      }, [attempt])
-      let message = '正在打开网页…'
-      const retryable = failed || (info?.supported && !info.onDiskEnabled
-        && (info.setupError || ['failed', 'expired', 'cancelled', 'interrupted'].includes(info.job?.state)))
-      if (retryable) {
-        const detail = info?.setupError || info?.job?.message || ''
-        if (/EACCES|EPERM|access denied|拒绝访问/i.test(detail)) message = 'DSH 安装目录没有写入权限，暂时无法打开内嵌网页。'
-        else if (/再次启动|fully quit DSH/i.test(detail)) message = 'DSH 刚才已在切换完成前启动，请点「重试」。'
-        else message = '网页暂时无法打开，请重试。'
-      }
-      else if (info && !info.supported) message = '当前桌面版本无法在这里打开网页。'
-      else if (info?.onDiskEnabled || info?.job?.state === 'complete') message = '请从「应用 → 退出」完整退出 DSH，再打开 AI Chat。'
-      else if (info?.job?.state === 'waiting') message = '已准备好，请从「应用 → 退出」完整退出，再打开 DSH。'
-      return h('div', { className: 'aic-empty' },
-        h('p', { role: 'status' }, message),
-        retryable ? h('button', { type: 'button', className: 'aic-button', onClick: () => {
-          setFailed(false); setInfo(null); setAttempt(value => value + 1)
-        } }, '重试') : null,
-        retryable || (info && !info.supported) ? browserLink : null)
-    }
-
     function Icon({ size = 18 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
         stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
@@ -140,7 +90,6 @@ window.__ModuleLoader__.load({
       const hostRef = React.useRef(null)
       const current = providers().find(item => item.id === config.selected) || providers()[0] || { id: '', name: '网站', url: '' }
       const state = manager.status(current.id)
-      const storagePending = state.persistent === false
       const pageStatus = state.error || state.themeError || (reopening ? '正在重新打开…'
         : state.loading ? `正在加载 ${current.name}…` : notice || storageNotice)
       const browserLink = current.url && h('a', { className: 'aic-button', href: current.url,
@@ -156,11 +105,13 @@ window.__ModuleLoader__.load({
         const observer = new ResizeObserver(position)
         observer.observe(host)
         window.addEventListener('resize', position)
+        document.addEventListener('visibilitychange', position)
         window.addEventListener('scroll', position, true)
         return () => {
           alive = false
           observer.disconnect()
           window.removeEventListener('resize', position)
+          document.removeEventListener('visibilitychange', position)
           window.removeEventListener('scroll', position, true)
           manager.hide(host)
         }
@@ -276,13 +227,13 @@ window.__ModuleLoader__.load({
               h('button', { className: 'aic-button', onClick: () => setSettings(true) }, '添加或恢复网站')) : !manager.available ? h('div', { className: 'aic-empty' }, h(Icon, { size: 38 }),
               h('h2', null, '在 DSH Desktop 中打开 AI Chat'),
               h('p', null, '内嵌聊天需要桌面客户端提供网页接口。'), browserLink)
-              : storagePending ? h(PageUnavailable, { key: current.id, browserLink })
               : state.error && !state.ready ? h('div', { className: 'aic-empty' }, browserLink) : null)))
     }
     function apply(ctx) {
       ctx.effect(() => {
         const bridge = globalThis.dshDesktop?.protocolVersion === 1 ? globalThis.dshDesktop.browser : undefined
-        const owned = createGuestManager({ bridge, document, onChange: notify })
+        const windowsDesktop = !!globalThis.dshDesktop && navigator.platform.startsWith('Win')
+        const owned = createGuestManager({ bridge, document, windowsDesktop, onChange: notify })
         manager = owned
         const style = document.createElement('style')
         style.dataset.dshWebAichat = ''
