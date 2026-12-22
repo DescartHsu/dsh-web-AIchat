@@ -71,7 +71,7 @@ export function createGuestManager({ bridge, document, windowsDesktop = false, o
         try {
           const active = await entry.element.executeJavaScript(`(${installGuestTheme.toString()})(${JSON.stringify(entry.origin)}, ${!!palette})`)
           if (disposed || entry.closed) return
-          const key = active && palette ? await entry.element.insertCSS(guestThemeCSS(palette), { cssOrigin: 'user' }) : null
+          const key = active && palette ? await entry.element.insertCSS(guestThemeCSS(palette, entry.origin), { cssOrigin: 'user' }) : null
           const old = entry.cssKey
           entry.cssKey = key
           if (old) await entry.element.removeInsertedCSS(old).catch(() => {})

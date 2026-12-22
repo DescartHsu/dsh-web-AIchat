@@ -25,8 +25,17 @@ class ChatView {
     }
 
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rectangle bounds);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
+    // Electron can paint over a WebView2 controller attached directly to its top-level HWND.
+    // Keep one clipped child HWND above the renderer and give controllers local bounds.
+    const int WS_CHILD = 0x40000000, WS_CLIPCHILDREN = 0x02000000, WS_CLIPSIBLINGS = 0x04000000;
+    const uint SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
+    const int SW_HIDE = 0;
+    static readonly NativeWindow viewport = new NativeWindow();
     static readonly JavaScriptSerializer json = new JavaScriptSerializer();
     static readonly Dictionary<string, ChatView> tabs = new Dictionary<string, ChatView>();
     static IntPtr parent;
@@ -47,7 +56,7 @@ class ChatView {
     async Task Open(Command c) {
         var options = environment.CreateCoreWebView2ControllerOptions();
         options.ProfileName = c.profile;
-        controller = await environment.CreateCoreWebView2ControllerAsync(parent, options);
+        controller = await environment.CreateCoreWebView2ControllerAsync(viewport.Handle, options);
         controller.IsVisible = false;
         controller.AllowExternalDrop = false;
         controller.DefaultBackgroundColor = Color.Transparent;
@@ -88,8 +97,11 @@ class ChatView {
             ApplyTheme();
         };
         web.ProcessFailed += (s, e) => {
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
-                e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) failed = true;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) failed = true;
+            // A browser crash invalidates every controller. Drop this worker so Reopen
+            // starts a new environment instead of reusing the disposed controllers.
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                Application.ExitThread();
         };
         theme = c.theme;
         web.Navigate(c.url);
@@ -101,16 +113,32 @@ class ChatView {
         catch (Exception) { /* Navigation may have replaced the document. */ }
     }
 
+    static void HideActive() {
+        if (active == null) return;
+        ShowWindow(viewport.Handle, SW_HIDE);
+        active.controller.IsVisible = false;
+        active = null;
+    }
+
     void Show(Command c) {
         Rectangle client;
         if (!GetClientRect(parent, out client)) throw new InvalidOperationException();
         var bounds = Rectangle.Intersect(client, new Rectangle(c.x, c.y, c.width, c.height));
-        if (active != null && active != this) active.controller.IsVisible = false;
-        if (controller.Bounds != bounds) controller.Bounds = bounds;
-        controller.NotifyParentWindowPositionChanged();
-        bool visible = bounds.Width > 0 && bounds.Height > 0;
-        if (controller.IsVisible != visible) controller.IsVisible = visible;
+        if (bounds.Width <= 0 || bounds.Height <= 0) { HideActive(); return; }
+        if (active != this) HideActive();
+        var local = new Rectangle(Point.Empty, bounds.Size);
+        if (controller.Bounds != local) controller.Bounds = local;
+        if (!SetWindowPos(viewport.Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW))
+            throw new InvalidOperationException();
         active = this;
+        controller.NotifyParentWindowPositionChanged();
+        if (!controller.IsVisible) {
+            controller.IsVisible = true;
+            // Initialize input focus before a first click can go directly to a text field.
+            // Never refocus on resize or on the periodic show heartbeat.
+            controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+        }
         heartbeat.Restart();
     }
 
@@ -131,10 +159,10 @@ class ChatView {
         switch (c.action) {
             case "show": tab.Show(c); break;
             case "hide":
-                if (tab == active) { tab.controller.IsVisible = false; active = null; }
+                if (tab == active) HideActive();
                 break;
             case "close":
-                if (tab == active) active = null;
+                if (tab == active) HideActive();
                 tabs.Remove(c.id);
                 tab.controller.Close();
                 return new { ok = true };
@@ -148,7 +176,8 @@ class ChatView {
                 tab.web.Navigate(c.url);
                 break;
         }
-        return new { ok = true, loading = tab.loading, failed = tab.failed, popup = tab.popup, url = tab.web.Source };
+        return new { ok = true, loading = tab.loading, failed = tab.failed, popup = tab.popup, url = tab.web.Source,
+            visible = tab == active && IsWindowVisible(viewport.Handle) && tab.controller.IsVisible };
     }
 
     static async void Run(string[] args) {
@@ -162,14 +191,14 @@ class ChatView {
                 await Task.Delay(100);
             }
             if (parent == IntPtr.Zero) return;
+            viewport.CreateHandle(new CreateParams {
+                Parent = parent, Style = WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
+            });
             environment = await CoreWebView2Environment.CreateAsync(null, args[2]);
             using (var timer = new Timer { Interval = 1000 }) {
                 timer.Tick += (s, e) => {
                     if (owner.HasExited || !IsWindow(parent)) { Application.ExitThread(); return; }
-                    if (active != null && heartbeat.ElapsedMilliseconds > 5000) {
-                        active.controller.IsVisible = false;
-                        active = null;
-                    }
+                    if (heartbeat.ElapsedMilliseconds > 5000) HideActive();
                 };
                 timer.Start();
                 using (var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8)) {
@@ -183,6 +212,7 @@ class ChatView {
         } catch (Exception) { Environment.ExitCode = 1; }
         finally {
             foreach (var tab in tabs.Values) tab.controller.Close();
+            if (viewport.Handle != IntPtr.Zero) viewport.DestroyHandle();
             Application.ExitThread();
         }
     }

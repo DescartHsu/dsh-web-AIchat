@@ -74,8 +74,11 @@ export function watchHostTheme(document, onChange) {
   return () => { stopped = true; observer.disconnect(); media?.removeEventListener('change', schedule); view.clearInterval(timer) }
 }
 
-export function guestThemeCSS(theme) {
+export function guestThemeCSS(theme, origin) {
   const root = 'html[data-dsh-aichat-themed]'
+  // Yuanbao draws an opaque light wallpaper on a canvas behind the chat text.
+  const wallpaper = origin === 'https://yuanbao.tencent.com'
+    ? `${root} .agent-dialogue canvas[class*="AuroraBgMotion_canvas"] { visibility:hidden !important; }` : ''
   return `${root} { color-scheme:${theme.scheme} !important; background-color:${theme.background} !important; color:${theme.foreground} !important; }
 ${root} body, ${root} [data-aic-bg="base"] { background-color:${theme.background} !important; }
 ${root} [data-aic-bg="surface"] { background-color:${theme.surface} !important; }
@@ -83,7 +86,8 @@ ${root} [data-aic-fg="normal"] { color:${theme.foreground} !important; }
 ${root} [data-aic-fg="muted"] { color:${theme.muted} !important; }
 ${root} [data-aic-border] { border-color:${theme.border} !important; }
 ${root} input::placeholder, ${root} textarea::placeholder { color:${theme.muted} !important; }
-${root} input, ${root} textarea { caret-color:${theme.foreground} !important; }`
+${root} input, ${root} textarea { caret-color:${theme.foreground} !important; }
+${wallpaper}`
 }
 
 /** Executed in a guest: inspects styles only, never text, input values, or storage. */

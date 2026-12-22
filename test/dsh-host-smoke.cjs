@@ -45,8 +45,12 @@ async function smoke() {
       }
       assert.equal(status.loading, false)
       assert.equal(status.failed, false)
+      assert.equal(status.visible, true, 'the native child and its controller must both be visible')
       assert.equal(new URL(status.url).hostname, 'yuanbao.tencent.com')
-      await send('hide')
+      assert.equal((await send('hide')).visible, false)
+      assert.equal((await send('show', { x: 120, y: 100, width: 480, height: 360 })).visible, true)
+      assert.equal((await send('show', { x: 120, y: 100, width: 0, height: 0 })).visible, false)
+      assert.equal((await send('show', { x: 100, y: 100, width: 640, height: 480 })).visible, true)
       await send('close')
       console.log('PASS native WebView2 Yuanbao open/show/load/hide/close')
     }

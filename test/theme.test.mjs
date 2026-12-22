@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-import { installGuestTheme } from '../src/theme.js'
+import { guestThemeCSS, installGuestTheme } from '../src/theme.js'
 
 const waitPaint = window => new Promise(resolve => window.setTimeout(resolve, 60))
 function page(url = 'https://chat.example.com/') {
@@ -37,6 +37,23 @@ test('guest themes neutral chat surfaces and dynamic content while preserving me
     doc.querySelector('main').appendChild(message)
     await waitPaint(window)
     assert.equal(message.getAttribute('data-aic-bg'), 'surface')
+  } finally { dom.window.close() }
+})
+
+test('only Yuanbao themed pages hide the decorative canvas behind the chat', () => {
+  const { dom, doc } = page('https://yuanbao.tencent.com/chat/')
+  try {
+    const style = doc.createElement('style')
+    style.textContent = guestThemeCSS({ scheme: 'dark' }, 'https://yuanbao.tencent.com')
+    doc.head.append(style)
+    doc.body.innerHTML = '<div class="agent-dialogue"><canvas class="AuroraBgMotion_canvas__sample"></canvas><canvas></canvas></div>'
+    const [wallpaper, other] = doc.querySelectorAll('canvas')
+    const visible = node => dom.window.getComputedStyle(node).visibility !== 'hidden'
+    assert.ok(visible(wallpaper))
+    doc.documentElement.setAttribute('data-dsh-aichat-themed', '')
+    assert.ok(!visible(wallpaper))
+    assert.ok(visible(other))
+    assert.doesNotMatch(guestThemeCSS({}, 'https://chat.deepseek.com'), /AuroraBgMotion/)
   } finally { dom.window.close() }
 })
 

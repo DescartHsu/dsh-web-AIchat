@@ -22,7 +22,7 @@ function guestScript(origin, theme) {
       if (typeof theme[key] !== 'string' || !/^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/.test(theme[key])) throw Error('Invalid color')
       palette[key] = theme[key]
     }
-    css = guestThemeCSS(palette)
+    css = guestThemeCSS(palette, origin)
   }
   const notice = origin === 'https://chat.deepseek.com' ? '(' + installDeepseekNoticeDismissal.toString() + ')();' : ''
   return '(()=>{if(location.origin!==' + JSON.stringify(origin) + ')return;' + notice
