@@ -124,15 +124,23 @@ export function createWebViewService(start = startBrowser) {
 
 export function registerWebView(ctx, service = createWebViewService()) {
   ctx.effect(() => {
-    const unregister = ctx.webServer.register({ kind: 'exact', path: '/api/web-aichat/view',
-      handler: async (req, res) => {
+    const unregister = ctx.webServer.register({ kind: 'exact', path: '/api/web-aichat/view', auth: 'required',
+      handler: async (req, res, peer) => {
         function reply(code, body = { ok: false }) {
           res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
           res.end(JSON.stringify(body))
         }
-        const refusal = ctx.connection.requestRejection(req)
-        if (refusal !== undefined) return reply(refusal)
         if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress)) return reply(403)
+        // DSH 0.3 authenticates before dispatch and passes the admitted peer.
+        // Keep the exact HTTP route to enforce loopback-only access as well.
+        const legacy = typeof ctx.connection.requestRejection === 'function'
+        if (legacy) {
+          const refusal = ctx.connection.requestRejection(req)
+          if (refusal !== undefined) return reply(refusal)
+        }
+        const canAdmit = legacy && typeof ctx.connection.admit === 'function'
+        const admitted = canAdmit ? ctx.connection.admit(req)?.peer : peer
+        if ((!legacy || canAdmit || admitted) && admitted?.principal?.kind !== 'owner') return reply(403)
         if (req.method !== 'POST') return reply(405)
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return reply(415)
         let command
@@ -146,7 +154,7 @@ export function registerWebView(ctx, service = createWebViewService()) {
           }
           command = webViewCommand(JSON.parse(Buffer.concat(chunks).toString('utf8')))
         } catch { return reply(400) }
-        try { reply(200, await service.request(command)) } catch { reply(503) }
+        try { reply(200, await service.request(command)) } catch { reply(503, { ok: false, error: 'native' }) }
       },
     })
     return () => { unregister(); service.dispose() }

@@ -22,9 +22,10 @@ test('WebView2 profiles are stable across restarts and isolate providers without
 
 test('only authenticated local JSON requests can control the Windows chat view', async () => {
   let route, dispose, calls = 0
+  const connection = { requestRejection: req => req.refusal }
   registerWebView({
     effect: register => { dispose = register() },
-    connection: { requestRejection: req => req.refusal },
+    connection,
     webServer: { register(spec) { route = spec; return () => {} } },
   }, { async request() { calls++; return { ok: true } }, dispose() {} })
   async function request(patch, body = '{"action":"close","id":"deepseek"}') {
@@ -43,7 +44,38 @@ test('only authenticated local JSON requests can control the Windows chat view',
   assert.equal(calls, 0)
   assert.equal(await request({}), 200)
   assert.equal(calls, 1)
+  connection.admit = req => ({ peer: req.peer })
+  assert.equal(await request({}), 403)
+  assert.equal(await request({ peer: { principal: { kind: 'guest' } } }), 403)
+  assert.equal(await request({ peer: { principal: { kind: 'owner' } } }), 200)
+  assert.equal(calls, 2)
   dispose()
+})
+
+test('DSH 0.3 passes the authenticated peer to the route without requestRejection', async () => {
+  let route, calls = 0
+  registerWebView({
+    effect: register => register(),
+    connection: {},
+    webServer: { register(spec) { route = spec; return () => {} } },
+  }, { async request() { calls++; return { ok: true } }, dispose() {} })
+  assert.equal(route.auth, 'required')
+  const owner = { principal: { kind: 'owner' } }
+  async function request(peer, remoteAddress = '127.0.0.1') {
+    const req = Object.assign(Readable.from([Buffer.from('{"action":"open","id":"deepseek","url":"https://chat.deepseek.com/"}')]),
+      { socket: { remoteAddress }, method: 'POST', headers: { 'content-type': 'application/json' } })
+    let status
+    await route.handler(req, { writeHead: code => { status = code }, end() {} }, peer)
+    return status
+  }
+  assert.equal(await request(undefined), 403)
+  assert.equal(await request({}), 403)
+  assert.equal(await request({ principal: { kind: 'guest' } }), 403)
+  assert.equal(await request(owner, '192.168.0.7'), 403)
+  assert.equal(calls, 0)
+  assert.equal(await request(owner), 200)
+  assert.equal(await request(owner, '::1'), 200)
+  assert.equal(calls, 2)
 })
 
 test('a crashed view rejects outstanding requests and the next open starts a fresh process', async () => {

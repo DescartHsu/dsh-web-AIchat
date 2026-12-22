@@ -1,7 +1,7 @@
 import { safeWebUrl } from './providers.js'
 import { guestThemeCSS, installGuestTheme } from './theme.js'
 import { installDeepseekNoticeDismissal } from './deepseek-notice.js'
-import { createWebViewClient } from './webview-client.js'
+import { createWebViewClient, ViewRequestError } from './webview-client.js'
 
 /** Owns leases independently of React mounts, so switching panels preserves pages. */
 export function createGuestManager({ bridge, document, windowsDesktop = false, onChange = () => {} }) {
@@ -186,11 +186,12 @@ export function createGuestManager({ bridge, document, windowsDesktop = false, o
         document.body.appendChild(container)
         reposition()
         return entry
-      } catch {
+      } catch (error) {
         if (entries.get(provider.id) === entry) entries.delete(provider.id)
         if (entry) await cleanup(entry)
         else if (lease) await release(lease)
-        notify(provider.id, { loading: false, ready: false, error: '无法创建官网窗口，请检查 Windows WebView2 运行时并点“重新打开”。' })
+        notify(provider.id, { loading: false, ready: false, error: error instanceof ViewRequestError
+          ? error.message : '无法创建官网窗口，请检查 Windows WebView2 运行时并点“重新打开”。' })
         return null
       } finally {
         if (pending.get(provider.id)?.token === token) pending.delete(provider.id)

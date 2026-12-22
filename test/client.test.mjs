@@ -176,9 +176,21 @@ test('an unmodified Desktop opens a persistent WebView2 tab immediately and reus
   assert.equal(calls.filter(c => c.action === 'close').length, 2)
 })
 
+test('host and permission failures are not reported as a missing WebView2 runtime', async () => {
+  for (const [status, message] of [[400, /HTTP 400/], [403, /未授权/]]) {
+    const fixture = await boot(true, async () => new Response('unavailable', { status }), false)
+    try {
+      const text = fixture.window.document.body.textContent
+      assert.match(text, message)
+      assert.doesNotMatch(text, /WebView2/)
+    } finally { await fixture.finish() }
+  }
+})
+
 test('an unavailable WebView2 can be reopened in the same session without requesting a Desktop restart', async () => {
   let available = false
-  const fixture = await boot(true, async () => ({ ok: available, json: async () => ({ ok: true }) }), false)
+  const fixture = await boot(true, async () => available ? Response.json({ ok: true })
+    : Response.json({ ok: false, error: 'native' }, { status: 503 }), false)
   try {
     const doc = fixture.window.document
     assert.match(doc.body.textContent, /WebView2/)

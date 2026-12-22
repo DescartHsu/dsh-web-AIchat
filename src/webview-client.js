@@ -1,5 +1,13 @@
 import { safeWebUrl } from './providers.js'
 
+export class ViewRequestError extends Error {
+  constructor(status) {
+    super(status === 401 || status === 403
+      ? 'DSH 未授权访问聊天窗口，请使用本机桌面端的所有者账号。'
+      : 'DSH 聊天接口请求失败（HTTP ' + status + '），请检查 AI Chat 插件版本后重新打开。')
+  }
+}
+
 // Serialize switches so a late show can never cover the next tab or the settings page.
 export function createWebViewClient(document, notify) {
   const window = document.defaultView
@@ -10,7 +18,11 @@ export function createWebViewClient(document, notify) {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command),
         signal: AbortSignal.timeout(22000),
       })
-      if (!response.ok) throw Error('Desktop unavailable')
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        if (body?.error !== 'native') throw new ViewRequestError(response.status)
+        throw Error('Desktop unavailable')
+      }
       const result = await response.json()
       if (!result.ok) throw Error('WebView2 unavailable')
       return result
