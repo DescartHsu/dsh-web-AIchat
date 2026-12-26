@@ -86,6 +86,30 @@ test('removing a site during acquisition cancels it, then allows a clean retry',
   assert.ok(retry)
   await manager.dispose()
 })
+test('Windows Desktop opens a persistent native tab when the guest bridge is unavailable or changes shape', async () => {
+  for (const [acquire, release] of [
+    [() => { throw Error('bridge unavailable') }, false],
+    [async () => { throw Error('no handler') }, false],
+    [async () => ({ partition: 'persist:missing-lease' }), false],
+    [async () => ({ lease: 'temporary', partition: { id: 'unsupported' } }), true],
+    [async () => ({ lease: 'temporary', partition: 'dsh-sidebar-browser-temporary' }), true],
+  ]) {
+    const calls = []
+    const manager = createGuestManager({
+      windowsDesktop: true,
+      bridge: { acquire, release: async lease => calls.push('release ' + lease) },
+      document: { defaultView: { clearInterval, fetch: async (path, options) => {
+        assert.equal(path, '/api/web-aichat/view')
+        calls.push(JSON.parse(options.body).action)
+        return Response.json({ ok: true })
+      } } },
+    })
+    assert.ok((await manager.ensure(DEFAULT_PROVIDERS[0]))?.native)
+    await manager.dispose()
+    assert.deepEqual(calls, release ? ['release temporary', 'open', 'close'] : ['open', 'close'])
+  }
+})
+
 test('a failed acquisition can be retried, including a synchronously throwing bridge', async () => {
   let attempts = 0
   const { manager } = fixture({ acquire() {

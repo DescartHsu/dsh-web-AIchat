@@ -76,17 +76,22 @@ export function watchHostTheme(document, onChange) {
 
 export function guestThemeCSS(theme, origin) {
   const root = 'html[data-dsh-aichat-themed]'
+  const yuanbao = origin === 'https://yuanbao.tencent.com'
+  // Login and guide popups can reuse already-themed chat nodes. Exclude them
+  // at paint time so their original opaque surfaces and text return together.
+  const popup = ':is(dialog,[role="dialog"],[aria-modal="true"],.t-dialog__ctx,.t-dialog__mask,[class*="login" i],[class*="modal" i],.auto-search-guide-popup,[class*="downloadPCAdsWrapper"])'
+  const chat = yuanbao ? `:not(${popup}, ${popup} *)` : ''
   // Yuanbao draws an opaque light wallpaper on a canvas behind the chat text.
-  const wallpaper = origin === 'https://yuanbao.tencent.com'
+  const wallpaper = yuanbao
     ? `${root} .agent-dialogue canvas[class*="AuroraBgMotion_canvas"] { visibility:hidden !important; }` : ''
   return `${root} { color-scheme:${theme.scheme} !important; background-color:${theme.background} !important; color:${theme.foreground} !important; }
-${root} body, ${root} [data-aic-bg="base"] { background-color:${theme.background} !important; }
-${root} [data-aic-bg="surface"] { background-color:${theme.surface} !important; }
-${root} [data-aic-fg="normal"] { color:${theme.foreground} !important; }
-${root} [data-aic-fg="muted"] { color:${theme.muted} !important; }
-${root} [data-aic-border] { border-color:${theme.border} !important; }
-${root} input::placeholder, ${root} textarea::placeholder { color:${theme.muted} !important; }
-${root} input, ${root} textarea { caret-color:${theme.foreground} !important; }
+${root} body, ${root} [data-aic-bg="base"]${chat} { background-color:${theme.background} !important; }
+${root} [data-aic-bg="surface"]${chat} { background-color:${theme.surface} !important; }
+${root} [data-aic-fg="normal"]${chat} { color:${theme.foreground} !important; }
+${root} [data-aic-fg="muted"]${chat} { color:${theme.muted} !important; }
+${root} [data-aic-border]${chat} { border-color:${theme.border} !important; }
+${root} input${chat}::placeholder, ${root} textarea${chat}::placeholder { color:${theme.muted} !important; }
+${root} input${chat}, ${root} textarea${chat} { caret-color:${theme.foreground} !important; }
 ${wallpaper}`
 }
 

@@ -2,7 +2,7 @@
 
 DeepSeek Harness 插件：左侧栏一个「AI Chat」入口，主区域顶部切换不同 AI 的官网聊天页面。
 
-**当前代码版本为 0.2.2。** 使用各网站自己的账号与网页，不需要配置模型 API Key，不会把问题同时发送给多个模型。
+**当前代码版本为 0.2.3。** 使用各网站自己的账号与网页，不需要配置模型 API Key，不会把问题同时发送给多个模型。
 
 ## 功能
 
@@ -44,6 +44,17 @@ Windows x64 需要 Microsoft Edge WebView2 Runtime。DSH 提供持久分区时�
 0.1.6 已在新的未修复 Windows 安装副本中验证：插件加载后自动准备，全程未调用准备接口或点击修复；完整退出后自动完成设置并重新打开，再次完整启动后 HttpOnly Cookie、localStorage 和 IndexedDB 均保留。测试另外覆盖长时间使用、插件停用、加载过程中卸载和失败后停止自动重试。
 
 ## 桌面兼容性
+
+0.2.3 适配 [DSH 0.4.0-alpha.1 开发版](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。Windows 桌面端优先复用宿主提供的持久网页分区。如果网页接口调用失败、只提供临时分区或返回不完整的分区信息，插件会通过本机鉴权接口在右侧打开 WebView2。原有 WebView2 站点数据目录保持不变。
+
+元宝开启「跟随皮肤」时，聊天区仍跟随 DSH，登录弹窗和引导浮层保留网站自己的背景和文字颜色。
+
+开发版 SDK 测试覆盖插件加载、接口鉴权、停用和重新启用，以及侧栏和主面板注册。先运行 `pnpm test` 构建插件，再执行以下命令。测试依赖单独安装，不会随插件分发。
+
+```sh
+pnpm --dir test/dsh-sdk install --ignore-workspace --ignore-scripts --frozen-lockfile
+pnpm run test:dsh
+```
 
 0.2.2 修复 Windows 上地址已跳转、聊天区却只显示皮肤背景的问题。WebView2 现在显示在 DSH 右侧的独立子窗口内，切换标签时同步处理显示范围和输入焦点。元宝在「跟随皮肤」开启时隐藏会遮挡文字的动态背景，关闭后恢复官网样式。
 

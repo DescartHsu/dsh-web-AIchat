@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 
@@ -35,16 +36,36 @@ async function boot(desktop = true, fetchImplementation, persistent = true, init
     if (name === 'div') element.getBoundingClientRect = () => ({ left: 200, top: 150, width: 900, height: 600 })
     return element
   }
-  let plugin
+  let plugin, core
   window.__ModuleLoader__ = { load({ id, factory }) {
+    if (id === '@deepseek-ai/dsh-client-ui-slots') {
+      const { SlotCore } = factory()
+      core = new SlotCore()
+      core.register({ name: 'root', children: { main: { kind: 'keyed', scope: 'root' } } }, () => null)
+      core.registerFactory({ name: 'sidebar.panel.icon', scope: 'root', inline: true,
+        children: { 'sidebar.panellist': { kind: 'list', scope: 'root' } } }, () => null)
+      return
+    }
     assert.equal(id, 'dsh-web-aichat')
     plugin = factory(name => { assert.equal(name, 'react'); return React })
   } }
+  if (process.env.DSH_SDK_ROOT) {
+    window.eval(await readFile(join(process.env.DSH_SDK_ROOT, 'dsh-client-ui-slots/lib/client.js'), 'utf8'))
+    assert.ok(core, 'DSH slot registry did not load')
+  }
   window.eval(await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'))
   const slots = [], cleanups = []
   plugin.apply({ effect(callback) { cleanups.push(callback()) }, slots: {
-    inject(name, callback) { callback() }, register(spec, component) { slots.push({ ...spec, component }) },
+    inject(name, callback) { callback() },
+    register(spec, component) {
+      if (core) cleanups.push(core.register(spec, component))
+      slots.push({ ...spec, component })
+    },
   } })
+  if (core) {
+    assert.equal(core.entriesOfSlot('sidebar.panellist')[0].options.id, 'web-aichat')
+    assert.equal(core.entriesOfSlot('main')[0].options.key, 'web-aichat')
+  }
   const Panel = slots.find(slot => slot.name === 'main').component
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(window.document.getElementById('root'))
@@ -53,6 +74,10 @@ async function boot(desktop = true, fetchImplementation, persistent = true, init
     async finish() {
       await act(async () => root.unmount())
       for (const cleanup of cleanups.reverse()) await cleanup?.()
+      if (core) {
+        assert.equal(core.entriesOfSlot('sidebar.panellist').length, 0)
+        assert.equal(core.entriesOfSlot('main').length, 0)
+      }
       dom.window.close()
       for (const [key, descriptor] of previous) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor)

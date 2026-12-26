@@ -18,7 +18,8 @@ async function smoke() {
       authenticate: request => request.headers.cookie === cookie ? ctx.connection.browserPeer : undefined,
     })
     const plugin = Loader.prototype.unwrapExports(require(resolve(process.argv[2] || 'lib/index.js')))
-    await ctx.plugin(plugin).await()
+    const fiber = ctx.plugin(plugin)
+    await fiber.await()
     const url = ctx.webServer.getOrigin() + '/api/web-aichat/view'
     const post = (action, extra = {}, authenticated = true) => fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(authenticated ? { cookie } : {}) },
@@ -54,6 +55,11 @@ async function smoke() {
       await send('close')
       console.log('PASS native WebView2 Yuanbao open/show/load/hide/close')
     }
+    await fiber.dispose()
+    assert.equal((await post('hide')).status, 404, 'unloaded plugin must release the route')
+    await ctx.plugin(plugin).await()
+    await send('hide')
+    console.log('PASS DSH unload and reactivation')
   } finally {
     await ctx.fiber.dispose()
   }

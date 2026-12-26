@@ -40,6 +40,30 @@ test('guest themes neutral chat surfaces and dynamic content while preserving me
   } finally { dom.window.close() }
 })
 
+test('Yuanbao keeps popup backgrounds and text intact even for previously themed nodes', () => {
+  const { dom, window, doc } = page('https://yuanbao.tencent.com/chat/')
+  try {
+    const style = doc.createElement('style')
+    style.textContent = guestThemeCSS({ scheme: 'dark', surface: 'transparent', foreground: '#fff' }, window.location.origin)
+    doc.head.append(style)
+    doc.documentElement.setAttribute('data-dsh-aichat-themed', '')
+    const main = doc.querySelector('main')
+    const input = doc.querySelector('textarea')
+    input.setAttribute('data-aic-bg', 'surface')
+    input.setAttribute('data-aic-fg', 'normal')
+    for (const name of ['agent-Login', 't-dialog__mask', 'auto-search-guide-popup', 'index_downloadPCAdsWrapperNew__test']) {
+      main.className = name
+      assert.equal(window.getComputedStyle(input).backgroundColor, 'rgb(238, 238, 238)')
+      assert.equal(window.getComputedStyle(input).color, 'rgb(34, 34, 34)')
+    }
+    main.className = 'agent-dialogue'
+    assert.equal(window.getComputedStyle(input).backgroundColor, 'rgba(0, 0, 0, 0)')
+    assert.equal(window.getComputedStyle(input).color, 'rgb(255, 255, 255)')
+    input.setAttribute('role', 'dialog')
+    assert.equal(window.getComputedStyle(input).backgroundColor, 'rgb(238, 238, 238)')
+  } finally { dom.window.close() }
+})
+
 test('only Yuanbao themed pages hide the decorative canvas behind the chat', () => {
   const { dom, doc } = page('https://yuanbao.tencent.com/chat/')
   try {

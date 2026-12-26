@@ -113,10 +113,18 @@ export function createGuestManager({ bridge, document, windowsDesktop = false, o
       let lease
       let entry
       try {
-        const reservation = canAcquire ? await bridge.acquire(`dsh-web-aichat:${provider.id}`) : null
+        // Desktop's browser bridge is optional on Windows. A rejected reservation
+        // must not prevent the independently authenticated WebView2 path from opening.
+        let reservation
+        if (canAcquire) {
+          try { reservation = await bridge.acquire(`dsh-web-aichat:${provider.id}`) }
+          catch (error) { if (!windowsDesktop) throw error }
+        }
         lease = reservation?.lease
         if (disposed || cancelled.has(token)) { if (lease) await release(lease); return null }
-        if (!reservation?.partition?.startsWith('persist:') || reservation.partition === 'persist:') {
+        const partition = reservation?.partition
+        if (typeof lease !== 'string' || !lease || typeof partition !== 'string' ||
+            !partition.startsWith('persist:') || partition === 'persist:') {
           if (lease) await release(lease)
           lease = null
           if (disposed || cancelled.has(token)) return null
@@ -135,7 +143,7 @@ export function createGuestManager({ bridge, document, windowsDesktop = false, o
         container.setAttribute('data-dsh-web-aichat', provider.id)
         Object.assign(container.style, { position: 'fixed', display: 'none', zIndex: '20', backgroundColor: 'transparent' })
         Object.assign(element.style, { width: '100%', height: '100%', display: 'flex', border: '0', backgroundColor: 'transparent' })
-        for (const [key, value] of Object.entries({ name: lease, partition: reservation.partition,
+        for (const [key, value] of Object.entries({ name: lease, partition,
           allowpopups: '', 'data-sidebar-browser-frame': '', src: `about:blank#${lease}` })) {
           element.setAttribute(key, value)
         }
