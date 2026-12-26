@@ -47,6 +47,8 @@ Windows x64 需要 Microsoft Edge WebView2 Runtime。DSH 提供持久分区时�
 
 0.2.3 适配 [DSH 0.4.0-alpha.1 开发版](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-alpha.1)。Windows 桌面端优先复用宿主提供的持久网页分区。如果网页接口调用失败、只提供临时分区或返回不完整的分区信息，插件会通过本机鉴权接口在右侧打开 WebView2。原有 WebView2 站点数据目录保持不变。
 
+Windows 上打开 DSH「关于」或更新确认框时，内嵌网页会暂时隐藏，关闭弹窗后恢复原页面。在弹窗期间离开 AI Chat，网页会保持隐藏。构建后可用 Windows 版 Electron 运行 `electron test/desktop-overlay.cjs` 验证窗口遮挡和恢复行为。
+
 元宝开启「跟随皮肤」时，聊天区仍跟随 DSH，登录弹窗和引导浮层保留网站自己的背景和文字颜色。
 
 开发版 SDK 测试覆盖插件加载、接口鉴权、停用和重新启用，以及侧栏和主面板注册。先运行 `pnpm test` 构建插件，再执行以下命令。测试依赖单独安装，不会随插件分发。

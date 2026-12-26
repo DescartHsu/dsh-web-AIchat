@@ -26,6 +26,12 @@ class ChatView {
 
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowRect { public int left, top, right, bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out WindowRect rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rectangle bounds);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
@@ -113,11 +119,41 @@ class ChatView {
         catch (Exception) { /* Navigation may have replaced the document. */ }
     }
 
-    static void HideActive() {
-        if (active == null) return;
+    // DSH renders About and update confirmations in a separate Electron
+    // WebContentsView. The main document's elementFromPoint cannot see it.
+    // Count only direct renderer siblings over our bounds, never WebView2's
+    // own descendants or the Chromium compositor window.
+    static bool HostOverlay(Rectangle bounds) {
+        var origin = bounds.Location;
+        if (!ClientToScreen(parent, ref origin)) return true;
+        var screen = new Rectangle(origin, bounds.Size);
+        var child = IntPtr.Zero;
+        bool foundRenderer = false;
+        while ((child = FindWindowEx(parent, child, "Chrome_RenderWidgetHostHWND", null)) != IntPtr.Zero) {
+            WindowRect r;
+            if (!IsWindowVisible(child) || !GetWindowRect(child, out r) ||
+                !screen.IntersectsWith(Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom))) continue;
+            if (foundRenderer) return true;
+            foundRenderer = true;
+        }
+        return false;
+    }
+
+    static Rectangle requestedBounds;
+    static bool covered;
+    static readonly Timer overlayTimer = new Timer { Interval = 80 };
+
+    static void Conceal() {
         ShowWindow(viewport.Handle, SW_HIDE);
         active.controller.IsVisible = false;
+    }
+
+    static void HideActive() {
+        if (active == null) return;
+        overlayTimer.Stop();
+        Conceal();
         active = null;
+        covered = false;
     }
 
     void Show(Command c) {
@@ -126,20 +162,37 @@ class ChatView {
         var bounds = Rectangle.Intersect(client, new Rectangle(c.x, c.y, c.width, c.height));
         if (bounds.Width <= 0 || bounds.Height <= 0) { HideActive(); return; }
         if (active != this) HideActive();
+        active = this;
+        requestedBounds = bounds;
+        heartbeat.Restart();
+        SyncOverlay(true);
+        overlayTimer.Start();
+    }
+
+    static void SyncOverlay(bool reposition) {
+        bool blocked = HostOverlay(requestedBounds);
+        if (blocked) {
+            if (!covered) Conceal();
+            covered = true;
+            return;
+        }
+        if (!covered && !reposition) return;
+        bool restoring = covered;
+        covered = false;
+        var bounds = requestedBounds;
+        var controller = active.controller;
         var local = new Rectangle(Point.Empty, bounds.Size);
         if (controller.Bounds != local) controller.Bounds = local;
         if (!SetWindowPos(viewport.Handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW))
             throw new InvalidOperationException();
-        active = this;
         controller.NotifyParentWindowPositionChanged();
         if (!controller.IsVisible) {
             controller.IsVisible = true;
             // Initialize input focus before a first click can go directly to a text field.
             // Never refocus on resize or on the periodic show heartbeat.
-            controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            if (!restoring) controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
         }
-        heartbeat.Restart();
     }
 
     static async Task<object> Handle(Command c) {
@@ -195,7 +248,13 @@ class ChatView {
                 Parent = parent, Style = WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
             });
             environment = await CoreWebView2Environment.CreateAsync(null, args[2]);
+            using (overlayTimer)
             using (var timer = new Timer { Interval = 1000 }) {
+                overlayTimer.Tick += (s, e) => {
+                    if (active == null) return;
+                    try { SyncOverlay(false); }
+                    catch (Exception) { HideActive(); }
+                };
                 timer.Tick += (s, e) => {
                     if (owner.HasExited || !IsWindow(parent)) { Application.ExitThread(); return; }
                     if (heartbeat.ElapsedMilliseconds > 5000) HideActive();
